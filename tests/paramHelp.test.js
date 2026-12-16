@@ -6,6 +6,7 @@ import { andonLamp } from '../js/layout/templates/andonLamp.js';
 import { MACHINE_PARAMS } from '../js/layout/machine.js';
 import { ALL_PARAMS as TRACE_PARAMS } from '../js/trace/params.js';
 import { GENERATE_FIELDS } from '../js/generate/params.js';
+import { PREVIEW_CHECK_PARAMS } from '../js/previewParams.js';
 
 const schemas = {
     'andonLamp.params': andonLamp.params,
@@ -13,6 +14,7 @@ const schemas = {
     'MACHINE_PARAMS': MACHINE_PARAMS,
     'trace ALL_PARAMS': TRACE_PARAMS,
     'generate GENERATE_FIELDS': GENERATE_FIELDS,
+    'preview PREVIEW_CHECK_PARAMS': PREVIEW_CHECK_PARAMS,
 };
 
 for (const [name, schema] of Object.entries(schemas)) {

@@ -72,7 +72,7 @@ export function renderLayerList(container, layerState, onLayerClick) {
     container.innerHTML = '';
 
     if (layerState.length === 0) {
-        container.innerHTML = '<p class="hint">Drop an SVG to see layers</p>';
+        container.innerHTML = '<p class="hint">Drop an SVG or DXF to see layers</p>';
         return;
     }
 

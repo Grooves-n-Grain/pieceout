@@ -839,7 +839,7 @@ export function initTrace({ canvas, getPanels, onSendToPreview, getBackground, o
         if (!state.result) return;
         downloadText(state.name.replace(/\.[^.]+$/, '') + '-trace.svg', exportSvg(state.scale));
     });
-    btnSend.addEventListener('click', () => { if (state.result) onSendToPreview(exportSvg(state.scale)); });
+    btnSend.addEventListener('click', () => { if (state.result) onSendToPreview(exportSvg(state.scale), { stockHint: 'sheet' }); });
 
     function toggleView() {
         if (!state.result) return;

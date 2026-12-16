@@ -2,7 +2,7 @@
 
 **Preview what your CNC will actually cut, before you cut it.**
 
-Drop in an SVG (e.g. exported from Vectric), tell PieceOut which layers are profile cuts, pockets, or decoration, and get an instant visual of the finished piece. No install, no build step, runs in your browser.
+Drop in an SVG or DXF (e.g. exported from Vectric, Inkscape or a CAD program), tell PieceOut which layers are profile cuts, pockets, or decoration, and get an instant visual of the finished piece. No install, no build step, runs in your browser.
 
 https://github.com/user-attachments/assets/58ff067c-7a4c-46cc-a53a-e39b67bd0832
 
@@ -10,9 +10,9 @@ https://github.com/user-attachments/assets/58ff067c-7a4c-46cc-a53a-e39b67bd0832
 
 ## What it does
 
-1. **Drag in an SVG.** Every `<g>` layer is parsed (Vectric, Inkscape, anything that uses grouped layers).
+1. **Drag in an SVG or DXF.** Every SVG `<g>` layer is parsed (Vectric, Inkscape, anything that uses grouped layers). A DXF's own layers come through the same way; lines, polylines, arcs, circles, ellipses, splines and blocks are read, in whatever units the file declares.
 2. **Auto-classify** each layer as `CUT`, `POCKET`, or `IGNORE` based on layer-name keywords (`profile`, `pocket`, `engrave`, etc.). You can override any of them.
-3. **See the result.** Preview mode renders cut paths punched out of a wood-colored material, with pockets shaded as recessed regions. Wireframe mode shows the raw geometry.
+3. **See the result.** Preview mode renders cut paths punched out of a wood-colored material, with pockets shaded as recessed regions. Wireframe mode shows the raw geometry. Files with no outline cut (laser panel art, lettering) show their cuts as holes in the full drawing area; the **Stock** setting under Material says which reading it picked and lets you switch. **Checks** boxes every island (material that falls out) in red and everything narrower than your kerf in yellow, the same checks the Trace tab runs, so you don't have to scan a finished file by eye.
 4. **Export a PNG** of the preview for documentation, client approval, or just remembering what you were planning.
 
 ![Preview tab: a layered SVG rendered as a cut piece of wood](assets/screenshots/preview.png)
@@ -88,7 +88,7 @@ node serve.js
 # then open http://localhost:8765 in any modern browser
 ```
 
-Drag-and-drop `test-sample.svg` (included) to see it work, or use any SVG with grouped layers.
+Drag-and-drop `test-sample.svg` (included) to see it work, or use any SVG with grouped layers or any ASCII DXF.
 
 No package manager, no build step, zero dependencies: just plain ES6 modules served by a tiny built-in Node HTTP server.
 
@@ -111,6 +111,10 @@ Vanilla JS modules, loaded directly as ES6 modules from `index.html`:
 - **[`js/svgParser.js`](js/svgParser.js)**: DOMParser-based SVG parsing. Extracts layers from `<g>` elements via `inkscape:label` or `id`. Collects all shape primitives (path / polygon / rect / circle / ellipse / line) per layer.
 - **[`js/layerTagger.js`](js/layerTagger.js)**: keyword-based auto-classification with localStorage-persisted overrides.
 - **[`js/renderer.js`](js/renderer.js)**: the visualization engine. Preview mode uses an SVG `<mask>` with `fill-rule="evenodd"` to punch CUT paths out of a material rectangle (handles complex outer-with-inner-cutouts geometry correctly). Pocket layers render as a darkened overlay.
+- **[`js/cutAnalysis.js`](js/cutAnalysis.js)**: decides whether the outermost cuts are the pieces (parts) or holes in the stock (sheet), from how the cut contours nest.
+- **[`js/cutChecks.js`](js/cutChecks.js)** and **[`js/previewChecks.js`](js/previewChecks.js)**: Preview's island check (exact, from the vector nesting) and thin-spot check (rasterises the material and reuses the Trace tab's `thin.js`).
+- **[`js/geometry/pathData.js`](js/geometry/pathData.js)**: pure path data flattening and SVG transform parsing, shared by the preview and the DXF importer.
+- **[`js/dxf/`](js/dxf/)**: the DXF importer. `dxfParser.js` reads the group codes, `dxfGeometry.js` turns entities and blocks into polylines, `dxfToSvg.js` writes the same layered SVG the rest of Preview reads.
 - **[`js/viewport.js`](js/viewport.js)**: zoom/pan via viewBox manipulation. Mouse + touch.
 - **[`js/app.js`](js/app.js)**: orchestrator. State, file upload, view modes, PNG export.
 - **[`js/units.js`](js/units.js)**: the mm / inch display toggle. Pure conversion and formatting; every tab keeps its state in millimetres and converts only what is shown.

@@ -41,7 +41,7 @@ function pickOverrides(derivedFields, saved) {
     return out;
 }
 
-export function initLayout({ canvas, onSendToPreview }) {
+export function initLayout({ canvas, onSendToPreview, isActive = () => true }) {
     const saved = loadLayoutState();
     const template = TEMPLATES.find(t => t.id === saved?.templateId) || TEMPLATES[0];
 
@@ -190,7 +190,10 @@ export function initLayout({ canvas, onSendToPreview }) {
         markInvalid(formEl, errorFields);
         renderSheetSelect();
         btnExport.disabled = btnExportAll.disabled = btnSend.disabled = hasErrors || !state.sheets.length;
-        showSheet();
+        // The canvas is shared by every tab. A units change regenerates Layout while another
+        // tab may be showing, and drawing the sheet then would wipe that tab's drawing; show()
+        // redraws the sheet when Layout becomes active again.
+        if (isActive()) showSheet();
         persist();
     }
 
@@ -211,7 +214,7 @@ export function initLayout({ canvas, onSendToPreview }) {
     });
 
     btnSend.addEventListener('click', () => {
-        if (state.svgs[state.sheetIndex]) onSendToPreview(state.svgs[state.sheetIndex]);
+        if (state.svgs[state.sheetIndex]) onSendToPreview(state.svgs[state.sheetIndex], { stockHint: 'parts' });
     });
 
     btnReset.addEventListener('click', () => {

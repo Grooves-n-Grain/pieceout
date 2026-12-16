@@ -24,8 +24,8 @@
             </nav>
             <div id="toolbar">
                 <span class="preview-only toolbar-group">
-                    <button id="btn-wireframe" class="toolbar-btn active" title="Wireframe view (W)">Wireframe</button>
-                    <button id="btn-preview" class="toolbar-btn" title="Cut preview (F)">Preview</button>
+                    <button id="btn-wireframe" class="toolbar-btn" title="Wireframe view (W)">Wireframe</button>
+                    <button id="btn-preview" class="toolbar-btn active" title="Cut preview (F)">Preview</button>
                     <span class="separator"></span>
                 </span>
                 <button id="btn-zoom-in" class="toolbar-btn" title="Zoom in (+)">+</button>
@@ -65,9 +65,9 @@
                 <label id="bg-toggle" title="Toggle background">
                     <span>BG:</span>
                     <select id="bg-select">
+                        <option value="checkerboard" selected>Checker</option>
                         <option value="dark">Dark</option>
                         <option value="light">Light</option>
-                        <option value="checkerboard">Checker</option>
                     </select>
                 </label>
             </div>
@@ -85,11 +85,29 @@
                     </div>
                 </div>
                 <div id="layer-list">
-                    <p class="hint">Drop an SVG to see layers</p>
+                    <p class="hint">Drop an SVG or DXF to see layers</p>
+                </div>
+                <div id="import-note" hidden></div>
+                <div id="preview-checks">
+                    <h3>Checks</h3>
+                    <label id="checks-toggle-label" title="Box every island (material that falls out once the holes around it are cut) in red and every spot narrower than the kerf in yellow.">
+                        <input type="checkbox" id="checks-toggle" checked> Mark islands and thin spots
+                    </label>
+                    <div id="checks-params" class="param-list"></div>
+                    <p id="checks-summary"></p>
+                    <div id="checks-list"></div>
                 </div>
                 <div id="material-settings">
                     <h3>Material</h3>
                     <label>Color: <input type="color" id="material-color" value="#C4A265"></label>
+                    <label title="What Preview treats as material. Parts: the outermost cut lines are the edges of the pieces you keep. Sheet: the cuts are holes in the stock, which fills the whole drawing area. Auto picks one from the file.">Stock:
+                        <select id="stock-mode" title="What Preview treats as material. Parts: the outermost cut lines are the edges of the pieces you keep. Sheet: the cuts are holes in the stock, which fills the whole drawing area. Auto picks one from the file.">
+                            <option value="auto">Auto</option>
+                            <option value="parts">Parts (outlines)</option>
+                            <option value="sheet">Sheet (holes)</option>
+                        </select>
+                    </label>
+                    <p id="stock-note" hidden></p>
                 </div>
             </aside>
 
@@ -290,9 +308,9 @@
                         <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                             <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
                         </svg>
-                        <p id="drop-zone-title">Drop SVG file here</p>
+                        <p id="drop-zone-title">Drop SVG or DXF file here</p>
                         <p id="drop-zone-sub" class="sub">or click to browse</p>
-                        <input type="file" id="file-input" accept=".svg" hidden>
+                        <input type="file" id="file-input" accept=".svg,.dxf,image/svg+xml" hidden>
                     </div>
                 </div>
                 <div id="relief-preview-controls" class="relief-only">
@@ -364,6 +382,9 @@
                         <p><strong>POCKET:</strong> pocket, engrave, carve, vcarve, v-carve, texture, relief.</p>
                         <p><strong>Ignored:</strong> names starting with "guide".</p>
                         <p>Anything else is ignored until you click it; your clicks are remembered per layer name.</p>
+                        <p><strong>Stock:</strong> Parts shows the outermost cut lines as the pieces you keep. Sheet shows every cut as a hole in the full drawing area, for panel art or lettering that has no outline cut. Auto chooses from the file and says why under the setting.</p>
+                        <p><strong>Checks:</strong> red boxes are islands, material inside a hole that falls out once the holes are cut (bridge it, or keep it as its own piece). Yellow boxes are material narrower than the kerf, usually a sharp tip the cut will burn away or a neck that may snap. Click a row in the Checks list to zoom to it; 0 or Fit zooms back out.</p>
+                        <p><strong>DXF:</strong> lines, polylines, arcs, circles, ellipses, splines and blocks are read; each DXF layer becomes a layer here. Text and hatches are skipped (convert text to curves first).</p>
                     </div>
                 </div>
             </div>
