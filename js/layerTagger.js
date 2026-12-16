@@ -9,10 +9,17 @@ export const LayerType = {
     IGNORE: 'ignore',
 };
 
-// Keywords that suggest a layer is a cut-through
+// Layers starting with "guide" are reference-only (checked first). A prefix
+// rule, not substring matching: substrings would reclassify real Vectric
+// layers like "Engrave Labels" or "Reference Cut Line" from pocket/cut to ignore.
+const IGNORE_PREFIXES = ['guide'];
+
+// Keywords that suggest a layer is a cut-through.
+// The in-app legend (index.html #legend, "Layer keywords (Preview)" section) shows a static
+// copy of these lists for the user - keep the two in sync when editing either one.
 const CUT_KEYWORDS = [
     'profile', 'cut', 'through', 'outline', 'cutout', 'cut-out',
-    'contour', 'outside', 'border', 'perimeter', 'laser',
+    'contour', 'outside', 'border', 'perimeter', 'laser', 'drill',
 ];
 
 const POCKET_KEYWORDS = [
@@ -25,6 +32,9 @@ const POCKET_KEYWORDS = [
 export function detectLayerType(layerName) {
     const lower = layerName.toLowerCase();
 
+    for (const prefix of IGNORE_PREFIXES) {
+        if (lower.startsWith(prefix)) return LayerType.IGNORE;
+    }
     for (const kw of CUT_KEYWORDS) {
         if (lower.includes(kw)) return LayerType.CUT;
     }
@@ -32,7 +42,6 @@ export function detectLayerType(layerName) {
         if (lower.includes(kw)) return LayerType.POCKET;
     }
 
-    // Default: if only one layer, assume it's a cut layer
     return LayerType.IGNORE;
 }
 
@@ -63,7 +72,7 @@ export function renderLayerList(container, layerState, onLayerClick) {
     container.innerHTML = '';
 
     if (layerState.length === 0) {
-        container.innerHTML = '<p class="hint">Drop an SVG to see layers</p>';
+        container.innerHTML = '<p class="hint">Drop an SVG or DXF to see layers</p>';
         return;
     }
 

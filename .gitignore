@@ -18,3 +18,21 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# Subagent-driven-development scratch (ledger, briefs, review packages)
+.superpowers/
+
+# Playwright MCP browser-session output
+.playwright-mcp/
+
+# Optional relief service: local environments and generated data
+.venv/
+__pycache__/
+*.pyc
+services/relief/data/
+services/relief/models/
+services/relief/.env
+
+# Generate tab: saved style profile and provider credentials
+/data/
+server/generate/.env

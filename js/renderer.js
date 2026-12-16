@@ -9,6 +9,10 @@
  */
 
 import { LayerType } from './layerTagger.js';
+import { StockMode, chooseStockMode } from './cutAnalysis.js';
+import {
+    flattenPathData, parseTransform, multiply, isIdentity, subpathsToPathData,
+} from './geometry/pathData.js';
 
 let currentMode = 'wireframe';
 let materialColor = '#C4A265';
@@ -17,6 +21,8 @@ let materialColor = '#C4A265';
 let previewGroup = null;  // <g> containing the material rect with mask
 let maskEl = null;
 let defsEl = null;
+let docBounds = null;     // the loaded drawing's viewBox, see getDocBounds
+let hiddenStrays = [];    // top-level non-layer elements hidden while previewing
 
 /**
  * Store original styles for all paths so we can restore wireframe mode.
@@ -48,13 +54,18 @@ export function injectSVG(parsedSVG, canvasEl) {
 
     const svgEl = parsedSVG.svgElement;
 
-    // Copy viewBox and dimensions
+    // Copy viewBox only; width/height come from CSS so the canvas fills its
+    // container instead of being pinned to the source SVG's physical size.
     const vb = parsedSVG.viewBox;
     if (vb) {
         canvasEl.setAttribute('viewBox', vb);
     } else if (parsedSVG.width && parsedSVG.height) {
         canvasEl.setAttribute('viewBox', `0 0 ${parsedSVG.width} ${parsedSVG.height}`);
     }
+    docBounds = parseViewBox(canvasEl.getAttribute('viewBox'));
+    hiddenStrays = [];
+    canvasEl.removeAttribute('width');
+    canvasEl.removeAttribute('height');
 
     // Import all children from the parsed SVG into our canvas
     const imported = document.importNode(svgEl, true);
@@ -64,9 +75,11 @@ export function injectSVG(parsedSVG, canvasEl) {
         canvasEl.appendChild(imported.firstChild);
     }
 
-    // Copy over any namespace attributes (inkscape, etc.)
+    // Copy over any namespace attributes (inkscape, etc.), but never width/height:
+    // CSS drives layout and viewBox drives export.
     for (const attr of svgEl.attributes) {
-        if (attr.name !== 'xmlns' && !canvasEl.hasAttribute(attr.name)) {
+        if (attr.name === 'xmlns' || attr.name === 'width' || attr.name === 'height') continue;
+        if (!canvasEl.hasAttribute(attr.name)) {
             canvasEl.setAttribute(attr.name, attr.value);
         }
     }
@@ -111,6 +124,8 @@ export function showWireframe(canvasEl, layerState) {
     previewGroup = null;
     maskEl = null;
     defsEl = null;
+    hiddenStrays.forEach(({ el, display }) => { el.style.display = display; });
+    hiddenStrays = [];
 
     // Restore original styles and visibility for all layers
     layerState.forEach(layer => {
@@ -134,6 +149,34 @@ export function showWireframe(canvasEl, layerState) {
 }
 
 /**
+ * Everything the preview and the cut checks need about the CUT layers, in
+ * drawing coordinates: the evenodd material path (with the stock rectangle
+ * prepended in "sheet" mode), the flattened contours, the stock decision and
+ * the drawing bounds.
+ *
+ * "parts" means the outermost cut lines are the pieces, "sheet" means the cuts are holes in
+ * the stock (the drawing bounds); see cutAnalysis.js.
+ *
+ * @param {{setting?: string, hint?: string|null}} [stockOpts] user setting and producer hint
+ */
+export function getCutGeometry(canvasEl, layerState, { setting = StockMode.AUTO, hint = null } = {}) {
+    const bounds = getDocBounds(canvasEl);
+    let d = '';
+    const contours = [];
+    forEachLayerShape(canvasEl, layerState, LayerType.CUT, (el) => {
+        const geom = elementGeometry(el, canvasEl);
+        if (geom.d) d += ' ' + geom.d;
+        contours.push(...geom.contours);
+    });
+    const stock = chooseStockMode(contours, bounds, { setting, hint });
+    if (stock.mode === StockMode.SHEET) {
+        const { x, y, width, height } = bounds;
+        d = `M${x},${y} H${x + width} V${y + height} H${x} Z` + d;
+    }
+    return { d: d.trim(), contours, stock, bounds };
+}
+
+/**
  * Switch to preview mode using SVG mask + evenodd compound path.
  *
  * The key insight: cut paths are nested (outer border contains inner cutouts).
@@ -142,9 +185,15 @@ export function showWireframe(canvasEl, layerState) {
  *   - Inside outer border only = white (material visible - the piece)
  *   - Inside outer border AND an inner cutout = black (hole)
  *
+ * In "sheet" stock mode the stock rectangle is prepended as the outermost
+ * boundary, so files with only holes (no outline cut) still show material.
  * This naturally handles any nesting depth.
+ *
+ * @param {{setting?: string, hint?: string|null}} [stockOpts] see getCutGeometry
+ * @param {object} [geometry] a getCutGeometry() result for these same tags, to skip recomputing it
+ * @returns {{mode: string, auto: boolean, reason: string}} the stock decision used
  */
-export function showPreview(canvasEl, layerState, bgColor) {
+export function showPreview(canvasEl, layerState, bgColor, stockOpts = {}, geometry = null) {
     currentMode = 'preview';
 
     // Clean up any previous preview elements
@@ -156,24 +205,7 @@ export function showPreview(canvasEl, layerState, bgColor) {
     }
 
     const ns = 'http://www.w3.org/2000/svg';
-    const bounds = getCanvasBounds(canvasEl);
-
-    // --- Collect all cut path data and combine into compound path ---
-    let compoundD = '';
-
-    layerState.forEach(layer => {
-        if (layer.type !== LayerType.CUT) return;
-
-        const group = findLayerGroup(canvasEl, layer);
-        if (!group) return;
-
-        const paths = group.querySelectorAll('path, polygon, polyline, rect, circle, ellipse, line');
-        paths.forEach(el => {
-            const transform = getAccumulatedTransform(el, canvasEl);
-            const d = elementToPathData(el, transform);
-            if (d) compoundD += ' ' + d;
-        });
-    });
+    const { d: compoundD, stock, bounds } = geometry || getCutGeometry(canvasEl, layerState, stockOpts);
 
     // --- Build the mask ---
     defsEl = document.createElementNS(ns, 'defs');
@@ -224,28 +256,29 @@ export function showPreview(canvasEl, layerState, bgColor) {
 
     previewGroup.appendChild(matRect);
 
-    // Add pocket layers as darker fills on top of material
-    layerState.forEach(layer => {
-        if (layer.type !== LayerType.POCKET) return;
+    // Add pocket layers as darker marks on top of material: closed shapes are filled
+    // (a pocketed area), open lines are drawn as lines (an engraved stroke). Filling an
+    // open line would close it with a chord and shade a region nobody cuts.
+    const pocketColor = darkenColor(materialColor, 0.3);
+    forEachLayerShape(canvasEl, layerState, LayerType.POCKET, (el) => {
+        const clone = el.cloneNode(true);
+        const open = !elementGeometry(el, canvasEl).contours.some(isClosedContour);
+        clone.setAttribute('fill', open ? 'none' : pocketColor);
+        clone.setAttribute('stroke', open ? pocketColor : 'none');
+        clone.style.fill = open ? 'none' : pocketColor;
+        clone.style.stroke = open ? pocketColor : 'none';
+        if (open) {
+            clone.setAttribute('stroke-width', '1.5');
+            clone.setAttribute('vector-effect', 'non-scaling-stroke');
+        }
 
-        const group = findLayerGroup(canvasEl, layer);
-        if (!group) return;
+        // The clone sits directly in previewGroup, so it needs its ancestors' transforms
+        // folded into its own (the matrix already includes the element's own transform).
+        const m = elementMatrix(el, canvasEl);
+        if (isIdentity(m)) clone.removeAttribute('transform');
+        else clone.setAttribute('transform', `matrix(${m.join(' ')})`);
 
-        const paths = group.querySelectorAll('path, polygon, polyline, rect, circle, ellipse, line');
-        paths.forEach(el => {
-            const clone = el.cloneNode(true);
-            clone.setAttribute('fill', darkenColor(materialColor, 0.3));
-            clone.setAttribute('stroke', 'none');
-            clone.style.fill = darkenColor(materialColor, 0.3);
-            clone.style.stroke = 'none';
-
-            const parentTransform = getAccumulatedTransform(el, canvasEl);
-            if (parentTransform) {
-                clone.setAttribute('transform', parentTransform);
-            }
-
-            previewGroup.appendChild(clone);
-        });
+        previewGroup.appendChild(clone);
     });
 
     // Insert preview group after defs
@@ -258,55 +291,133 @@ export function showPreview(canvasEl, layerState, bgColor) {
             group.style.display = 'none';
         }
     });
+
+    // Hide everything else drawn at the top level too (a background rect, stray shapes
+    // outside any layer): the preview is only what the layers say gets cut. In a flat SVG
+    // these are the layer's own shapes, which the mask and pocket clones already show.
+    hiddenStrays.forEach(({ el, display }) => { el.style.display = display; });
+    hiddenStrays = [];
+    for (const el of canvasEl.children) {
+        if (el === defsEl || el === previewGroup || el.tagName.toLowerCase() === 'g' || el.tagName.toLowerCase() === 'defs') continue;
+        hiddenStrays.push({ el, display: el.style.display });
+        el.style.display = 'none';
+    }
+
+    return stock;
+}
+
+
+const CHECK_COLORS = { island: '#e5484d', thin: '#f2c94c' };
+
+/**
+ * Draw (or clear, with null) the cut-check boxes on top of everything else.
+ * Boxes are padded so a tiny feature still gets a visible, clickable mark.
+ *
+ * @param {{islands: Array<{bbox}>, thin: Array<{bbox}>}|null} checks  drawing coordinates
+ * @param {{kind: string, index: number}|null} [selected]  the row picked in the sidebar
+ */
+export function drawCheckMarkers(canvasEl, checks, selected = null) {
+    canvasEl.querySelector('#pieceout-checks')?.remove();
+    if (!checks) return;
+    const ns = 'http://www.w3.org/2000/svg';
+    const group = document.createElementNS(ns, 'g');
+    group.setAttribute('id', 'pieceout-checks');
+    group.setAttribute('fill', 'none');
+    group.setAttribute('pointer-events', 'none');
+    const bounds = getDocBounds(canvasEl);
+    const minPad = Math.max(bounds.width, bounds.height) * 0.004;
+    const add = (kind, items) => items.forEach(({ bbox }, index) => {
+        const pad = Math.max(minPad, 0.15 * Math.max(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0));
+        const rect = document.createElementNS(ns, 'rect');
+        rect.setAttribute('x', bbox.x0 - pad);
+        rect.setAttribute('y', bbox.y0 - pad);
+        rect.setAttribute('width', bbox.x1 - bbox.x0 + pad * 2);
+        rect.setAttribute('height', bbox.y1 - bbox.y0 + pad * 2);
+        rect.setAttribute('stroke', CHECK_COLORS[kind]);
+        const isSelected = selected && selected.kind === kind && selected.index === index;
+        rect.setAttribute('stroke-width', isSelected ? '3' : '1.5');
+        rect.setAttribute('vector-effect', 'non-scaling-stroke');
+        group.appendChild(rect);
+    });
+    add('thin', checks.thin);
+    add('island', checks.islands);
+    canvasEl.appendChild(group);
+}
+
+const SHAPE_SELECTOR = 'path, polygon, polyline, rect, circle, ellipse, line';
+
+/** Call fn for every shape element in the layers tagged `type`. */
+function forEachLayerShape(canvasEl, layerState, type, fn) {
+    layerState.forEach(layer => {
+        if (layer.type !== type) return;
+        const group = findLayerGroup(canvasEl, layer);
+        if (!group) return;
+        group.querySelectorAll(SHAPE_SELECTOR).forEach(el => {
+            // In the flat (no layer groups) case the canvas holds our own preview elements too.
+            if (el.closest('#pieceout-preview, #pieceout-checks, defs')) return;
+            fn(el);
+        });
+    });
+}
+
+/**
+ * Path data for the mask plus flattened contours for analysis, both in canvas
+ * coordinates. Untransformed elements keep their exact (curved) path data;
+ * transformed ones use the flattened polylines with the transform applied.
+ */
+function elementGeometry(el, canvasEl) {
+    const raw = elementToPathData(el);
+    if (!raw) return { d: null, contours: lineContours(el, canvasEl) };
+    const m = elementMatrix(el, canvasEl);
+    if (isIdentity(m)) {
+        return { d: raw, contours: flattenPathData(raw) };
+    }
+    const contours = flattenPathData(raw, m);
+    return { d: subpathsToPathData(contours), contours };
+}
+
+/** Closed with Z, or ending where it started (many exporters skip the Z). */
+function isClosedContour({ points, closed }) {
+    if (closed) return true;
+    const [x0, y0] = points[0];
+    const [x1, y1] = points[points.length - 1];
+    return points.length > 2 && Math.abs(x0 - x1) < 1e-6 && Math.abs(y0 - y1) < 1e-6;
+}
+
+/** A <line> has no area, but pockets still need to know it is an open stroke. */
+function lineContours(el, canvasEl) {
+    if (el.tagName.toLowerCase() !== 'line') return [];
+    const n = (a) => parseFloat(el.getAttribute(a)) || 0;
+    const d = `M${n('x1')},${n('y1')} L${n('x2')},${n('y2')}`;
+    return flattenPathData(d, elementMatrix(el, canvasEl));
+}
+
+/** The element's full transform up to (not including) stopAt, own transform last. */
+function elementMatrix(el, stopAt) {
+    const chain = [];
+    for (let node = el; node && node !== stopAt; node = node.parentElement) {
+        const t = node.getAttribute && node.getAttribute('transform');
+        if (t) chain.unshift(t);
+    }
+    return chain.reduce((m, t) => multiply(m, parseTransform(t)), [1, 0, 0, 1, 0, 0]);
 }
 
 // --- Shape to path data converters ---
 
 /**
- * Convert any SVG shape element to a path 'd' string.
- * Optionally applies a transform string.
+ * Convert any SVG shape element to an untransformed path 'd' string.
+ * Lines have no area and return null.
  */
-function elementToPathData(el, transform) {
-    let d = null;
-    const tag = el.tagName.toLowerCase();
-
-    switch (tag) {
-        case 'path':
-            d = el.getAttribute('d');
-            break;
-        case 'rect':
-            d = rectToPath(el);
-            break;
-        case 'circle':
-            d = circleToPath(el);
-            break;
-        case 'ellipse':
-            d = ellipseToPath(el);
-            break;
-        case 'polygon':
-            d = polygonToPath(el);
-            break;
-        case 'polyline':
-            d = polylineToPath(el);
-            break;
-        case 'line':
-            // Lines have no area, skip for fill purposes
-            return null;
+function elementToPathData(el) {
+    switch (el.tagName.toLowerCase()) {
+        case 'path': return el.getAttribute('d');
+        case 'rect': return rectToPath(el);
+        case 'circle': return circleToPath(el);
+        case 'ellipse': return ellipseToPath(el);
+        case 'polygon': return polygonToPath(el);
+        case 'polyline': return polylineToPath(el);
+        default: return null;
     }
-
-    if (!d) return null;
-
-    // If the element itself has a transform, apply it
-    const elTransform = el.getAttribute('transform');
-    const fullTransform = [transform, elTransform].filter(Boolean).join(' ');
-
-    if (fullTransform) {
-        // Wrap in a group-like transform by using SVG path transform
-        // We'll use a temporary SVG to resolve the transform
-        return applyTransformToPathData(d, fullTransform);
-    }
-
-    return d;
 }
 
 function rectToPath(el) {
@@ -373,81 +484,31 @@ function polylineToPath(el) {
     for (let i = 2; i < coords.length; i += 2) {
         d += ` L${coords[i]},${coords[i + 1]}`;
     }
-    // Close polylines for fill purposes
-    d += ' Z';
+    // No Z: a polyline is an open stroke. Fills (the cut mask) close it implicitly,
+    // and pocket rendering needs to know it is open so it draws a line, not an area.
     return d;
 }
 
 /**
- * Apply an SVG transform string to path data using a temporary SVG element.
- * This resolves translate, rotate, scale, matrix transforms into actual coordinates.
+ * The drawing's own bounds (its viewBox as loaded), captured by injectSVG before the
+ * viewport starts changing the canvas viewBox for zoom and pan. This is the stock
+ * rectangle in "sheet" mode, so it must never be the current view.
  */
-function applyTransformToPathData(d, transformStr) {
-    // For now, wrap in a simple approach: we'll create the path with transform
-    // and let the browser handle it. Since we're putting this in a mask,
-    // we can create a <g transform="..."><path d="..."/></g> equivalent
-    // by returning a modified path.
-
-    // Simple approach: if the transform is just a translate, apply it directly
-    const translateMatch = transformStr.match(/translate\(\s*([-\d.]+)[\s,]+([-\d.]+)\s*\)/);
-    if (translateMatch && transformStr.replace(/translate\([^)]+\)/g, '').trim() === '') {
-        const tx = parseFloat(translateMatch[1]);
-        const ty = parseFloat(translateMatch[2]);
-        return translatePathData(d, tx, ty);
-    }
-
-    // For complex transforms, we'll just return the raw path data
-    // and handle it via a nested group in the mask instead
-    return d;
-}
-
-/**
- * Translate all coordinates in a path data string by (tx, ty).
- * Handles M, L, H, V, C, S, Q, T, A commands.
- */
-function translatePathData(d, tx, ty) {
-    // Simple offset: replace M and L coordinates
-    return d.replace(/([MLCSQTA])\s*([-\d.]+)[,\s]+([-\d.]+)/gi, (match, cmd, x, y) => {
-        if (cmd.toUpperCase() === 'A') return match; // Arc is complex, skip
-        if (cmd === cmd.toLowerCase()) return match; // Relative commands don't need translation
-        return `${cmd}${parseFloat(x) + tx},${parseFloat(y) + ty}`;
-    }).replace(/H\s*([-\d.]+)/gi, (match, x) => {
-        return `H${parseFloat(x) + tx}`;
-    }).replace(/V\s*([-\d.]+)/gi, (match, y) => {
-        return `V${parseFloat(y) + ty}`;
-    });
-}
-
-/**
- * Get the accumulated transform string from an element up to a stop ancestor.
- */
-function getAccumulatedTransform(el, stopAt) {
-    const transforms = [];
-    let current = el.parentElement;
-
-    while (current && current !== stopAt) {
-        const t = current.getAttribute('transform');
-        if (t) transforms.unshift(t);
-        current = current.parentElement;
-    }
-
-    // Also include the element's own transform
-    const own = el.getAttribute('transform');
-    if (own) transforms.push(own);
-
-    return transforms.length > 0 ? transforms.join(' ') : null;
-}
-
-/**
- * Get the canvas bounds from viewBox.
- */
-function getCanvasBounds(canvasEl) {
-    const vb = canvasEl.getAttribute('viewBox');
-    if (vb) {
-        const [x, y, w, h] = vb.split(/[\s,]+/).map(Number);
-        return { x, y, width: w, height: h };
+function getDocBounds(canvasEl) {
+    if (docBounds) return docBounds;
+    try {
+        const b = canvasEl.getBBox();
+        if (b.width > 0 && b.height > 0) return { x: b.x, y: b.y, width: b.width, height: b.height };
+    } catch (e) {
+        // getBBox throws when the canvas is not rendered; use the fallback below
     }
     return { x: 0, y: 0, width: 1000, height: 1000 };
+}
+
+function parseViewBox(vb) {
+    if (!vb) return null;
+    const [x, y, width, height] = vb.split(/[\s,]+/).map(Number);
+    return [x, y, width, height].every(Number.isFinite) && width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
 /**
@@ -492,24 +553,34 @@ function getCSSVar(name) {
 /**
  * Export the current SVG canvas as a PNG.
  */
-export function exportPNG(canvasEl) {
-    const svgData = new XMLSerializer().serializeToString(canvasEl);
+/**
+ * Export the piece as a PNG. The image frames `bounds` (drawing units), not the current
+ * zoom and pan, so the export is the same however the view is sitting.
+ *
+ * @param {{x, y, width, height}} bounds  area to export, border included
+ */
+export function exportPNG(canvasEl, bounds) {
+    const LONG_SIDE = 2048;
+    const aspect = bounds.width / bounds.height;
+    const w = aspect >= 1 ? LONG_SIDE : Math.max(1, Math.round(LONG_SIDE * aspect));
+    const h = aspect >= 1 ? Math.max(1, Math.round(LONG_SIDE / aspect)) : LONG_SIDE;
+
+    // The check boxes are a working aid, not part of the piece: leave them out of the image.
+    const clone = canvasEl.cloneNode(true);
+    clone.querySelector('#pieceout-checks')?.remove();
+    clone.setAttribute('viewBox', `${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`);
+    clone.setAttribute('width', w);
+    clone.setAttribute('height', h);
+    const svgData = new XMLSerializer().serializeToString(clone);
     const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
 
     const img = new Image();
+    img.onerror = () => {
+        URL.revokeObjectURL(url);
+        alert('Could not render the PNG export.');
+    };
     img.onload = () => {
-        const vb = canvasEl.getAttribute('viewBox');
-        let w = 2048, h = 2048;
-        if (vb) {
-            const parts = vb.split(/[\s,]+/).map(Number);
-            const aspect = parts[2] / parts[3];
-            if (aspect > 1) {
-                h = Math.round(w / aspect);
-            } else {
-                w = Math.round(h * aspect);
-            }
-        }
 
         const offscreen = document.createElement('canvas');
         offscreen.width = w;
@@ -519,7 +590,7 @@ export function exportPNG(canvasEl) {
         // Draw background
         const viewport = document.getElementById('viewport');
         const bgStyle = getComputedStyle(viewport);
-        ctx.fillStyle = bgStyle.backgroundColor || '#1a1a2e';
+        ctx.fillStyle = bgStyle.backgroundColor || '#1c1c1e';
         ctx.fillRect(0, 0, w, h);
 
         ctx.drawImage(img, 0, 0, w, h);

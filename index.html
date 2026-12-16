@@ -4,35 +4,78 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PieceOut - CNC Cut Preview</title>
+    <meta name="theme-color" content="#1c1c1e">
+    <link rel="icon" type="image/svg+xml" href="assets/icons/icon.svg">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/favicon-32.png">
+    <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
+    <link rel="manifest" href="assets/icons/manifest.webmanifest">
     <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="mode-preview">
     <div id="app">
         <header>
-            <h1>PieceOut</h1>
+            <h1>PieceOut <span id="app-version" title="Version">v1.3</span></h1>
+            <nav id="tabs">
+                <button id="tab-preview" class="tab-btn active" data-tab="preview">Preview</button>
+                <button id="tab-layout" class="tab-btn" data-tab="layout">Layout</button>
+                <button id="tab-trace" class="tab-btn" data-tab="trace">Trace</button>
+                <button id="tab-relief" class="tab-btn" data-tab="relief">Relief</button>
+                <button id="tab-generate" class="tab-btn" data-tab="generate">Generate</button>
+            </nav>
             <div id="toolbar">
-                <button id="btn-wireframe" class="toolbar-btn active" title="Wireframe view (W)">Wireframe</button>
-                <button id="btn-preview" class="toolbar-btn" title="Cut preview (F)">Preview</button>
-                <span class="separator"></span>
+                <span class="preview-only toolbar-group">
+                    <button id="btn-wireframe" class="toolbar-btn" title="Wireframe view (W)">Wireframe</button>
+                    <button id="btn-preview" class="toolbar-btn active" title="Cut preview (F)">Preview</button>
+                    <span class="separator"></span>
+                </span>
                 <button id="btn-zoom-in" class="toolbar-btn" title="Zoom in (+)">+</button>
                 <button id="btn-zoom-out" class="toolbar-btn" title="Zoom out (-)">-</button>
                 <button id="btn-zoom-fit" class="toolbar-btn" title="Fit to view (0)">Fit</button>
                 <span class="separator"></span>
-                <button id="btn-export-png" class="toolbar-btn" title="Export as PNG">Export PNG</button>
-                <span class="separator"></span>
+                <span class="preview-only toolbar-group">
+                    <button id="btn-export-png" class="toolbar-btn" title="Export as PNG">Export PNG</button>
+                    <span class="separator"></span>
+                </span>
+                <span class="layout-only toolbar-group">
+                    <label id="sheet-picker" title="Sheet to display">
+                        <span>Sheet:</span>
+                        <select id="sheet-select"></select>
+                    </label>
+                    <button id="btn-export-sheet" class="toolbar-btn" title="Download this sheet as SVG">Export SVG</button>
+                    <button id="btn-export-all" class="toolbar-btn" title="Download every sheet">Export all</button>
+                    <button id="btn-send-preview" class="toolbar-btn" title="Open this sheet in the Preview tab">Send to Preview</button>
+                    <span class="separator"></span>
+                </span>
+                <span class="trace-only toolbar-group">
+                    <button id="btn-trace-vector" class="toolbar-btn" title="Toggle raster / vector view (V)">Vector</button>
+                    <button id="btn-trace-export" class="toolbar-btn" title="Download the traced SVG">Export SVG</button>
+                    <button id="btn-trace-send" class="toolbar-btn" title="Open the trace in the Preview tab">Send to Preview</button>
+                    <span class="separator"></span>
+                </span>
+                <span class="generate-only toolbar-group">
+                    <button id="btn-generate-send-trace" class="toolbar-btn" title="Convert the result to a file and open it in the Trace tab" disabled>Send to Trace</button>
+                    <button id="btn-generate-download" class="toolbar-btn" title="Download the generated image as a PNG file" disabled>Download PNG</button>
+                    <span class="separator"></span>
+                </span>
+                <button id="btn-legend" class="toolbar-btn" title="Legend">?</button>
+                <span id="units-toggle" class="units-toggle" title="Show sizes in millimetres or decimal inches. Exported SVG files are always millimetres.">
+                    <button type="button" data-units="mm" class="active">mm</button>
+                    <button type="button" data-units="in">in</button>
+                </span>
                 <label id="bg-toggle" title="Toggle background">
                     <span>BG:</span>
                     <select id="bg-select">
+                        <option value="checkerboard" selected>Checker</option>
                         <option value="dark">Dark</option>
                         <option value="light">Light</option>
-                        <option value="checkerboard">Checker</option>
                     </select>
                 </label>
             </div>
+            <a id="repo-link" href="https://github.com/Grooves-n-Grain/pieceout" target="_blank" rel="noopener" title="Source code and issues on GitHub">GitHub</a>
         </header>
 
         <div id="main">
-            <aside id="sidebar">
+            <aside id="sidebar" class="preview-only">
                 <div id="sidebar-header">
                     <h2>Layers</h2>
                     <div id="layer-actions">
@@ -42,11 +85,220 @@
                     </div>
                 </div>
                 <div id="layer-list">
-                    <p class="hint">Drop an SVG to see layers</p>
+                    <p class="hint">Drop an SVG or DXF to see layers</p>
+                </div>
+                <div id="import-note" hidden></div>
+                <div id="preview-checks">
+                    <h3>Checks</h3>
+                    <label id="checks-toggle-label" title="Box every island (material that falls out once the holes around it are cut) in red and every spot narrower than the kerf in yellow.">
+                        <input type="checkbox" id="checks-toggle" checked> Mark islands and thin spots
+                    </label>
+                    <div id="checks-params" class="param-list"></div>
+                    <p id="checks-summary"></p>
+                    <div id="checks-list"></div>
                 </div>
                 <div id="material-settings">
                     <h3>Material</h3>
                     <label>Color: <input type="color" id="material-color" value="#C4A265"></label>
+                    <label title="What Preview treats as material. Parts: the outermost cut lines are the edges of the pieces you keep. Sheet: the cuts are holes in the stock, which fills the whole drawing area. Auto picks one from the file.">Stock:
+                        <select id="stock-mode" title="What Preview treats as material. Parts: the outermost cut lines are the edges of the pieces you keep. Sheet: the cuts are holes in the stock, which fills the whole drawing area. Auto picks one from the file.">
+                            <option value="auto">Auto</option>
+                            <option value="parts">Parts (outlines)</option>
+                            <option value="sheet">Sheet (holes)</option>
+                        </select>
+                    </label>
+                    <p id="stock-note" hidden></p>
+                </div>
+            </aside>
+
+            <aside id="layout-sidebar" class="layout-only">
+                <div id="layout-sidebar-header">
+                    <h2>Layout</h2>
+                    <label id="template-picker" title="Choose which project to generate. Changing it resets every parameter.">
+                        <span>Template:</span>
+                        <select id="template-select"></select>
+                    </label>
+                </div>
+                <div id="layout-form">
+                    <details id="group-lamp" open>
+                        <summary title="Dimensions of the finished lamp.">Lamp</summary>
+                        <div class="param-list"></div>
+                    </details>
+                    <details id="group-derived" open>
+                        <summary title="Sizes computed from the lamp inputs. Tick a box to override one by hand.">Derived</summary>
+                        <div class="param-list"></div>
+                    </details>
+                    <details id="group-machine">
+                        <summary title="Bit, spacing and blank sizes used to nest parts onto sheets.">Machine &amp; sheets</summary>
+                        <div class="param-list"></div>
+                    </details>
+                    <div id="layout-messages"></div>
+                </div>
+                <div id="layout-footer">
+                    <button id="btn-layout-reset" class="small-btn" title="Reset every input to its default">Reset to defaults</button>
+                </div>
+            </aside>
+
+            <aside id="trace-sidebar" class="trace-only">
+                <div id="trace-sidebar-header">
+                    <h2>Trace</h2>
+                    <button id="btn-trace-open" class="small-btn" title="Open a PNG or JPG">Open image</button>
+                    <input type="file" id="trace-file-input" accept="image/png,image/jpeg,image/webp" hidden>
+                </div>
+                <div id="trace-form">
+                    <details id="group-trace-image" open>
+                        <summary title="How the picture is turned into black and white before tracing.">Image</summary>
+                        <div class="param-list"></div>
+                    </details>
+                    <details id="group-trace-checks" open>
+                        <summary title="Cutting sanity checks: thin features, bridge tabs and island cleanup.">Checks</summary>
+                        <div class="param-list"></div>
+                    </details>
+                    <details id="group-trace-size" open>
+                        <summary title="Physical size of the exported panel.">Size</summary>
+                        <div class="param-list"></div>
+                        <div class="param-row">
+                            <label for="trace-panel-select" class="has-help" title="Scale the trace to a panel from the Layout tab. Turns off the outline, since the panel already has one.">Fit to panel</label>
+                            <select id="trace-panel-select"><option value="">None</option></select>
+                            <span class="unit"></span>
+                        </div>
+                    </details>
+                    <div id="trace-islands-header">
+                        <h3>Islands: <span id="trace-island-count">0</span></h3>
+                        <div>
+                            <button id="btn-bridge-all" class="small-btn" title="Bridge every island">Bridge all</button>
+                            <button id="btn-delete-all" class="small-btn" title="Delete every island">Delete all</button>
+                            <button id="btn-keep-all" class="small-btn" title="Mark every island as kept: left in place on purpose, so it is not counted as falling out. Reads Unkeep all once they all are.">Keep all</button>
+                            <button id="btn-trace-undo" class="small-btn" title="Undo the last bridge or delete">Undo</button>
+                        </div>
+                    </div>
+                    <p id="trace-bridge-hint">Click an island to select it. Shift+click adds to the selection, Ctrl+drag selects a region. Shift+click the material to place a bridge for a single selected island.</p>
+                    <div id="trace-islands"></div>
+                    <div id="trace-messages"></div>
+                </div>
+                <div id="trace-stats"></div>
+            </aside>
+
+            <aside id="relief-sidebar" class="relief-only">
+                <div class="relief-heading">
+                    <h2>Relief carving</h2>
+                    <p>Carve artwork into the face of your material.</p>
+                </div>
+                <div id="relief-form">
+                    <button id="relief-open" class="small-btn">Open image</button>
+                    <input id="relief-file" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence,.heic,.heif,.heics,.heifs,.hif" hidden>
+                    <p id="relief-source-name" class="relief-help">PNG, JPG, WebP or HEIC/HEIF · up to 20 MB</p>
+                    <details class="relief-mask-controls">
+                        <summary>Optional carving mask</summary>
+                        <p class="relief-help">Use a matching grayscale image. White allows carving; black protects the face. Transparent areas in your source are protected automatically.</p>
+                        <label for="relief-mask">Mask image</label>
+                        <input id="relief-mask" type="file" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,image/heic-sequence,image/heif-sequence,.heic,.heif,.heics,.heifs,.hif">
+                        <button id="relief-clear-mask" class="small-btn" disabled>Clear mask</button>
+                    </details>
+                    <form id="relief-settings" onsubmit="return false">
+                        <label class="relief-select" for="relief-mode">Carving style
+                            <select id="relief-mode" name="mode"><option value="recessed">Recessed impression</option><option value="raised">Raised in a pocket</option></select>
+                        </label>
+                        <p id="relief-mode-help" class="relief-help"></p>
+                        <label class="relief-select" for="relief-model">Depth model
+                            <select id="relief-model" name="depth_model"><option value="patchfusion-vitb">PatchFusion · detailed</option><option value="depth-anything-v2-small">Depth Anything V2 · fast</option></select>
+                        </label>
+                        <p id="relief-engine-status" class="relief-help" role="status"></p>
+                        <fieldset>
+                            <legend>Carving size</legend>
+                            <div class="param-row"><label for="relief-width">Width</label><input id="relief-width" name="width_mm" type="number" min="0.1" max="10000" step="any" value="40" data-slider-max="500" required><span class="unit">mm</span></div>
+                            <div class="param-row"><label for="relief-depth">Maximum depth</label><input id="relief-depth" name="depth_mm" type="number" min="0.01" max="100" step="any" value="3" data-slider-max="25" data-slider-step="0.01" required><span class="unit">mm</span></div>
+                            <p id="relief-size" class="relief-help">Height follows the image proportions.</p>
+                        </fieldset>
+                        <fieldset>
+                            <legend>Relief shape</legend>
+                            <label class="relief-slider" for="relief-background">Background limit <input id="relief-background" name="background_threshold" type="range" min="0.01" max="1" step="0.01" value="0.9"></label>
+                            <p class="relief-help">Lower to exclude distant areas. Check the Carving area view; depth alone does not identify the vine.</p>
+                            <label class="relief-slider" for="relief-gamma">Shape compression <input id="relief-gamma" name="gamma" type="range" min="0.25" max="4" step="0.05" value="1"></label>
+                            <label class="relief-slider" for="relief-contrast">Contrast <input id="relief-contrast" name="contrast" type="range" min="0.5" max="2" step="0.05" value="1"></label>
+                            <label class="relief-slider" for="relief-smoothing">Smoothing <input id="relief-smoothing" name="smoothing" type="range" min="0" max="10" step="0.25" value="1"></label>
+                        </fieldset>
+                        <details>
+                            <summary>Depth clipping</summary>
+                            <div class="param-row"><label for="relief-near">Near clip</label><input id="relief-near" name="near_percentile" type="number" min="0" max="99" step="any" value="1" required><span class="unit">%</span></div>
+                            <div class="param-row"><label for="relief-far">Far clip</label><input id="relief-far" name="far_percentile" type="number" min="1" max="100" step="any" value="99" required><span class="unit">%</span></div>
+                        </details>
+                    </form>
+                    <button id="relief-generate" class="toolbar-btn" disabled>Generate depth</button>
+                    <progress id="relief-progress" aria-label="Relief processing" hidden></progress>
+                    <p id="relief-status" role="status" aria-live="polite">Connecting to the relief service…</p>
+                    <button id="relief-reconnect" class="small-btn">Reconnect</button>
+                    <div class="relief-exports">
+                        <a id="relief-download" class="toolbar-btn" data-file="relief_16bit.png" download="pieceout-relief-16bit.png" aria-disabled="true">Download 16-bit PNG</a>
+                        <a id="relief-metadata" data-file="metadata.json" download="pieceout-relief-settings.json" aria-disabled="true">Download size &amp; settings</a>
+                        <p class="relief-help">White is the untouched face; darker values carve deeper. Set the component size and depth in Aspire and check its placement against the stock face.</p>
+                    </div>
+                </div>
+            </aside>
+
+            <aside id="generate-sidebar" class="generate-only">
+                <div class="generate-heading">
+                    <h2>Generate artwork</h2>
+                    <p>Turn a prompt and an optional reference image into black and white panel artwork.</p>
+                </div>
+                <div id="generate-form">
+                    <div class="generate-field">
+                        <label for="generate-provider" class="has-help" data-help-key="provider">Provider</label>
+                        <select id="generate-provider" data-help-key="provider"></select>
+                    </div>
+                    <div class="generate-field">
+                        <label for="generate-prompt" class="has-help" data-help-key="prompt">Prompt</label>
+                        <textarea id="generate-prompt" maxlength="2000" rows="4" data-help-key="prompt" placeholder="A moose standing in a lake at night"></textarea>
+                        <span class="generate-counter" id="generate-prompt-counter">0 / 2000</span>
+                    </div>
+                    <div class="generate-field">
+                        <span class="has-help" data-help-key="subject">Subject image</span>
+                        <div class="generate-file-row">
+                            <button type="button" id="btn-generate-subject-open" class="small-btn">Open image</button>
+                            <input type="file" id="generate-subject-input" accept="image/png,image/jpeg,image/webp" hidden>
+                            <button type="button" id="btn-generate-subject-clear" class="small-btn" disabled>Clear</button>
+                        </div>
+                        <div class="generate-subject-preview" id="generate-subject-preview" hidden>
+                            <img id="generate-subject-thumb" alt="Subject reference thumbnail">
+                            <span id="generate-subject-name"></span>
+                        </div>
+                    </div>
+                    <div class="generate-field">
+                        <label for="generate-aspect" class="has-help" data-help-key="aspect">Aspect</label>
+                        <select id="generate-aspect" data-help-key="aspect"></select>
+                    </div>
+                    <div class="generate-field generate-checkbox">
+                        <input type="checkbox" id="generate-use-style" checked>
+                        <label for="generate-use-style" class="has-help" data-help-key="useStyle">Apply style profile</label>
+                    </div>
+                    <div class="generate-actions">
+                        <button type="button" id="btn-generate-run" class="toolbar-btn">Generate</button>
+                        <button type="button" id="btn-generate-cancel" class="small-btn" hidden>Cancel</button>
+                    </div>
+                    <p id="generate-timer" class="generate-help" hidden></p>
+                    <p id="generate-slow-note" class="generate-help warn" hidden>The local model can take 10 to 15 minutes. Leave this tab open.</p>
+                    <p id="generate-status" class="generate-help" role="status" aria-live="polite">Loading providers…</p>
+
+                    <details id="generate-style-details">
+                        <summary title="A saved preamble and up to four reference images applied to every generation.">Style profile</summary>
+                        <div class="generate-field">
+                            <label for="generate-style-preamble" class="has-help" data-help-key="preamble">Preamble</label>
+                            <textarea id="generate-style-preamble" maxlength="4000" rows="6" data-help-key="preamble"></textarea>
+                            <span class="generate-counter" id="generate-style-counter">0 / 4000</span>
+                        </div>
+                        <div class="generate-field">
+                            <span class="has-help" data-help-key="references">Style references</span>
+                            <div class="generate-refs" id="generate-style-refs"></div>
+                            <button type="button" id="btn-generate-ref-add" class="small-btn">Add reference</button>
+                            <input type="file" id="generate-ref-input" accept="image/png,image/jpeg,image/webp" hidden>
+                        </div>
+                        <div class="generate-actions">
+                            <button type="button" id="btn-generate-style-save" class="small-btn" disabled>Save</button>
+                            <button type="button" id="btn-generate-style-reset" class="small-btn" disabled>Reset to default</button>
+                            <span class="generate-unsaved" id="generate-style-unsaved" hidden>Unsaved changes</span>
+                        </div>
+                        <p id="generate-style-status" class="generate-help" role="status" aria-live="polite"></p>
+                    </details>
                 </div>
             </aside>
 
@@ -56,13 +308,84 @@
                         <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                             <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>
                         </svg>
-                        <p>Drop SVG file here</p>
-                        <p class="sub">or click to browse</p>
-                        <input type="file" id="file-input" accept=".svg" hidden>
+                        <p id="drop-zone-title">Drop SVG or DXF file here</p>
+                        <p id="drop-zone-sub" class="sub">or click to browse</p>
+                        <input type="file" id="file-input" accept=".svg,.dxf,image/svg+xml" hidden>
                     </div>
+                </div>
+                <div id="relief-preview-controls" class="relief-only">
+                    <label for="relief-view">View</label>
+                    <select id="relief-view">
+                        <option value="source">Original image</option>
+                        <option value="mask">Carving area</option>
+                        <option value="depth">AI depth</option>
+                        <option value="shaded" selected>Shaded relief</option>
+                        <option value="heightmap">Export heightmap</option>
+                        <option value="3d">3D relief</option>
+                    </select>
+                    <span id="relief-preview-note" role="status"></span>
+                </div>
+                <div id="relief-3d" class="relief-only" hidden>
+                    <div class="relief-3d-stage"></div>
+                    <p class="relief-3d-status" role="status"></p>
+                    <div class="relief-3d-tools">
+                        <button type="button" class="small-btn" data-zoom-in aria-label="Zoom in 3D">+</button>
+                        <button type="button" class="small-btn" data-zoom-out aria-label="Zoom out 3D">−</button>
+                        <button type="button" class="small-btn" data-fit>Reset 3D view</button>
+                        <span>Drag to rotate · scroll/pinch to zoom · right-drag/two fingers to pan<br>Surface preview · reduced detail · actual depth proportions</span>
+                    </div>
+                </div>
+                <div id="relief-empty" class="relief-only">
+                    <h2>From artwork to carved detail</h2>
+                    <p>Open an image to prepare a relief carving for Aspire.</p>
+                    <button id="relief-empty-open" class="toolbar-btn">Choose an image</button>
                 </div>
                 <div id="viewport">
                     <svg id="svg-canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+                </div>
+                <div id="trace-island-popover" class="trace-only" hidden></div>
+                <div id="legend" hidden>
+                    <div id="legend-header">
+                        <h3>Legend</h3>
+                        <button id="btn-legend-close" class="small-btn" title="Close">X</button>
+                    </div>
+                    <div class="legend-section">
+                        <h4>Trace colours</h4>
+                        <ul>
+                            <li><span class="legend-swatch box island"></span> Red box: island, a black piece not attached to the rest; it falls out</li>
+                            <li><span class="legend-swatch box island kept"></span> Grey box with pin: kept island (left as a separate piece)</li>
+                            <li><span class="legend-swatch box thin"></span> Orange box: thin feature, narrower than the kerf</li>
+                            <li><span class="legend-swatch line bridge"></span> Green line: bridge</li>
+                            <li><span class="legend-swatch line contour"></span> Cyan line: traced outline</li>
+                            <li><span class="legend-number">1</span> Number: island id, stable for the life of the image</li>
+                        </ul>
+                    </div>
+                    <div class="legend-section">
+                        <h4>Selecting islands</h4>
+                        <p><strong>Click</strong> an island (or its row in the list) to select just that one. <strong>Shift+click</strong> adds or removes it from the current selection instead of replacing it. <strong>Ctrl+drag</strong> on the canvas draws a box and selects every island fully inside it (Shift+drag adds to the selection). Selecting more than one island opens a group popover to bridge, delete, or keep them together. <strong>Esc</strong> clears the selection.</p>
+                    </div>
+                    <div class="legend-section">
+                        <h4>Trace settings</h4>
+                        <p><strong>Threshold:</strong> the grey level that splits the image into black (material) and white (cut away). Lower it to keep more dark detail, raise it to drop faint greys.</p>
+                        <p><strong>Art is white on black:</strong> tick this when your material is the white part of the image and the black is what gets cut away.</p>
+                        <p><strong>Smoothness:</strong> how much the traced curves are allowed to drift from the pixels. Low keeps every jaggy; high gives smoother, simpler paths.</p>
+                        <p><strong>Min speck size:</strong> black specks and white pinholes smaller than this many pixels are dropped before tracing.</p>
+                        <p><strong>Kerf / bit:</strong> the width your laser or bit removes. Features narrower than this get an orange box because they may burn or break away.</p>
+                        <p><strong>Bridge width:</strong> how wide the tabs that hold an island in place are. A small bridge just needs to hold until the piece is glued, then it snaps off.</p>
+                        <p><strong>Delete islands under:</strong> islands smaller than this area are removed automatically. 0 turns the rule off; kept islands are never removed.</p>
+                        <p><strong>Width:</strong> the real-world width of the finished piece. Height follows the image's proportions. Fit to panel uses a Layout panel's safe area instead.</p>
+                        <p><strong>Include outline:</strong> also cut the outer rectangle of the image. Off when you only want the shapes inside, or when a Layout panel already supplies the outline.</p>
+                    </div>
+                    <div class="legend-section">
+                        <h4>Layer keywords (Preview)</h4>
+                        <p><strong>CUT:</strong> profile, cut, through, outline, cutout, cut-out, contour, outside, border, perimeter, laser, drill.</p>
+                        <p><strong>POCKET:</strong> pocket, engrave, carve, vcarve, v-carve, texture, relief.</p>
+                        <p><strong>Ignored:</strong> names starting with "guide".</p>
+                        <p>Anything else is ignored until you click it; your clicks are remembered per layer name.</p>
+                        <p><strong>Stock:</strong> Parts shows the outermost cut lines as the pieces you keep. Sheet shows every cut as a hole in the full drawing area, for panel art or lettering that has no outline cut. Auto chooses from the file and says why under the setting.</p>
+                        <p><strong>Checks:</strong> red boxes are islands, material inside a hole that falls out once the holes are cut (bridge it, or keep it as its own piece). Yellow boxes are material narrower than the kerf, usually a sharp tip the cut will burn away or a neck that may snap. Click a row in the Checks list to zoom to it; 0 or Fit zooms back out.</p>
+                        <p><strong>DXF:</strong> lines, polylines, arcs, circles, ellipses, splines and blocks are read; each DXF layer becomes a layer here. Text and hatches are skipped (convert text to curves first).</p>
+                    </div>
                 </div>
             </div>
         </div>

@@ -17,16 +17,20 @@ let viewState = {
 let isPanning = false;
 let panStart = { x: 0, y: 0 };
 let canvasEl = null;
+let initialized = false;
 
 const ZOOM_FACTOR = 1.15;
 const MIN_ZOOM = 0.01;  // Can zoom in to 1% of original
 const MAX_ZOOM = 50;     // Can zoom out to 50x original
 
 /**
- * Initialize viewport controls on the SVG canvas.
+ * Initialize viewport controls on the SVG canvas. Safe to call more than once;
+ * listeners are attached only the first time.
  */
 export function initViewport(canvas) {
     canvasEl = canvas;
+    if (initialized) return;
+    initialized = true;
     const container = canvas.parentElement;
 
     // Mouse wheel zoom
@@ -158,6 +162,32 @@ export function zoomFit() {
     applyViewBox();
 }
 
+/**
+ * Re-apply the current viewState to the canvas's viewBox attribute without
+ * changing it. Needed after something else (e.g. injectSVG) has overwritten
+ * the viewBox, so the existing zoom/pan is not silently lost.
+ */
+export function refreshViewBox() {
+    applyViewBox();
+}
+
+/**
+ * Get a shallow copy of the current viewState (pan/zoom plus the original
+ * fit-to-view bounds). Lets a caller remember one tab's view and restore it
+ * later without this module needing any notion of "tabs" itself.
+ */
+export function getView() {
+    return { ...viewState };
+}
+
+/**
+ * Replace viewState with a copy of the given view and apply it immediately.
+ */
+export function setView(view) {
+    viewState = { ...view };
+    applyViewBox();
+}
+
 // --- Internal handlers ---
 
 function onWheel(e) {
@@ -171,6 +201,8 @@ function onWheel(e) {
 }
 
 function onMouseDown(e) {
+    // Ctrl+drag is reserved for tools that own selection (the Trace marquee); back off entirely.
+    if (e.ctrlKey) return;
     // Pan with left button or middle button
     if (e.button === 0 || e.button === 1) {
         isPanning = true;
